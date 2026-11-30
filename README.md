@@ -96,8 +96,8 @@ Bisq, and Bisq 2.
 
 | | **Desktop** | **Node** | **Server + Desktop** |
 |---|---|---|---|
-| **CPU** | 64-bit Intel/AMD (~2015+) | 64-bit Intel/AMD (~3 yrs old or newer) | Same as Node |
-| **RAM** | 8 GB | 16 GB | 32 GB |
+| **CPU** | 64-bit Intel/AMD (~2018+) | 64-bit Intel/AMD (~3 yrs old or newer) | Same as Node |
+| **RAM** | 16 GB | 16 GB | 32 GB |
 | **Storage** | 256 GB SSD | 500 GB NVMe (OS) + 2 TB NVMe (timechain) | Same as Node |
 | **Network** | Any broadband | Unmetered, ~200 Mbps down / 50 Mbps up | Same as Node + router port forwarding & a domain |
 
