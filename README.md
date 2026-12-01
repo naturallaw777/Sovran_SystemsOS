@@ -9,8 +9,8 @@
 Sovran_SystemsOS is a free and open-source operating system built on
 [NixOS](https://nixos.org) for **Bitcoin self-custody** and **sovereign
 computing**. Every installation starts with a private desktop and
-**[Sparrow Wallet](https://sparrowwallet.com)**, **[Bisq](https://bisq.network)**,
-and **[Bisq 2](https://github.com/bisq-network/bisq2)** ready from the first
+[Sparrow Wallet](https://sparrowwallet.com), [Bisq](https://bisq.network),
+and [Bisq 2](https://github.com/bisq-network/bisq2) ready from the first
 boot — and scales into your own Bitcoin node, Lightning stack, private cloud,
 and communications server when you are ready.
 
