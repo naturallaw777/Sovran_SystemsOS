@@ -56,10 +56,13 @@ auditable NixOS foundation controlled from one place.
 - **Bitcoin & Lightning** — [Bitcoin Core](https://bitcoin.org),
   [Electrs](https://github.com/romanz/electrs), [Tor](https://www.torproject.org),
   [LND](https://github.com/lightningnetwork/lnd),
-  [Ride The Lightning](https://github.com/Ride-The-Lightning/RTL),
-  [Alby Hub](https://albyhub.com) (NWC), [BTCPay Server](https://btcpayserver.org),
-  optional [Mempool](https://github.com/mempool/mempool) explorer, and
-  Sparrow Wallet, Bisq, and Bisq 2 with automatic wallet-to-node connections.
+  [Ride The Lightning](https://github.com/Ride-The-Lightning/RTL), built-in
+  **Lightning Wallet Connections (NWC)** managed in the Sovran Hub,
+  [BTCPay Server](https://btcpayserver.org), optional
+  [Mempool](https://github.com/mempool/mempool) explorer, and Sparrow Wallet,
+  Bisq, and Bisq 2 with automatic wallet-to-node connections. **[Zeus](https://zeusln.com/)**
+  is the recommended mobile app for connecting to your node; the Hub provides
+  a QR setup flow for it.
 - **Private communications** — [Matrix Synapse](https://github.com/element-hq/synapse)
   and [Element](https://element.io), optional audio/video calling via
   [LiveKit](https://livekit.io), and an optional
@@ -89,7 +92,7 @@ Bisq, and Bisq 2.
 | Mode | Best for | Included stack | Public exposure |
 |---|---|---|---|
 | **Desktop** | Everyday computing & modest hardware | Sparrow, Bisq, Bisq 2, Tor, and the stock Mullvad VPN app (unconfigured; disable via `services.mullvad-vpn.enable = lib.mkForce false;` in `custom.nix` if unwanted) | **None.** Publishes nothing on your LAN or the internet; ships with no SSH daemon. |
-| **Node** | Running and verifying your own Bitcoin & Lightning node | Desktop stack (minus Mullvad) + Bitcoin Core, Electrs, LND, RTL, BTCPay Server, optional Mempool, and auto-connected wallets | **LAN & Tor by default.** Exposes your home connection's public IP address only if you enable *Put BTCPay Server Online* or *Lightning Wallet Connections*. |
+| **Node** | Running and verifying your own Bitcoin & Lightning node | Desktop stack (minus Mullvad) + Bitcoin Core, Electrs, LND, RTL, BTCPay Server, optional Mempool, auto-connected wallets, and the **Zeus Connect** mobile QR setup | **LAN & Tor by default.** Exposes your home connection's public IP address only if you enable *Put BTCPay Server Online* or *Lightning Wallet Connections*. |
 | **Server + Desktop** | Full sovereignty over Bitcoin, cloud, chat, and web | Complete Node stack + Nextcloud, Matrix/Element, Vaultwarden, WordPress, and Caddy domains | **Public internet** (ports 80/443 + Dynamic DNS), so your domain resolves to your home connection's public IP address — a number such as `203.0.113.42`. See [exposure notes](#server--desktop-and-your-home-ip-address). |
 
 ### Recommended hardware
@@ -170,6 +173,19 @@ and restricted to local/LAN addresses).
   Desktop (requires enabling SSH Remote Access, which is off by default;
   Desktop ships with no SSH or support account — see
   [`SECURITY.md`](SECURITY.md#restricted-support-access))
+
+### Connect your phone with Zeus
+
+[Zeus](https://zeusln.com/) is the recommended mobile app for managing your
+Lightning node on the go. In the Hub, open **Zeus Connect** and scan its QR
+code from Zeus to connect directly to LND over Tor. This direct connection
+allows full node administration; treat its QR code as a secret because it
+contains privileged connection credentials.
+
+This is separate from **Lightning Wallet Connections**: that feature uses NWC
+pairing to give compatible wallets limited, scoped access for everyday
+payments. Configure and manage NWC from the Sovran Hub; you don't need to
+interact with Alby Hub directly.
 
 <img src="assets/sovran-hub-screenshot.webp" alt="The Sovran Hub welcome dashboard" width="800" />
 
