@@ -171,19 +171,6 @@ and restricted to local/LAN addresses).
   Desktop ships with no SSH or support account — see
   [`SECURITY.md`](SECURITY.md#restricted-support-access))
 
-### Connect your phone with Zeus
-
-[Zeus](https://zeusln.com/) is the recommended mobile app for managing your
-Lightning node on the go. In the Hub, open **Zeus Connect** and scan its QR
-code from Zeus to connect directly to LND over Tor. This direct connection
-allows full node administration; treat its QR code as a secret because it
-contains privileged connection credentials.
-
-This is separate from **Lightning Wallet Connections**: that feature uses NWC
-pairing to give compatible wallets limited, scoped access for everyday
-payments. Configure and manage NWC from the Sovran Hub; you don't need to
-interact with Alby Hub directly.
-
 <img src="assets/sovran-hub-screenshot.webp" alt="The Sovran Hub welcome dashboard" width="800" />
 
 ---
