@@ -8,6 +8,28 @@ lib.mkIf config.sovran_systemsOS.features.rdp {
   # Open RDP port in the firewall
   networking.firewall.allowedTCPPorts = [ 3389 ];
 
+  # GDM 51.2 closes CVE-2026-132858 (missing authorization on CreateRemoteDisplay
+  # allowed autologin as any user, including root) by requiring polkit
+  # authorization for org.gnome.displaymanager.displayfactory.manage-user-displays.
+  # That action defaults to auth_admin, which the system daemon can never
+  # satisfy, so every connection died at the handover ("Not authorized for
+  # action ...", ERRINFO_CB_CONNECTION_CANCELLED on the client).
+  #
+  # GNOME's companion fix is gnome-remote-desktop 51.1, whose
+  # 20-gnome-remote-desktop.rules grants exactly this.  nixpkgs still ships
+  # 51.0, so mirror the rule here: only the daemon user, only under its own
+  # unit, so the CVE stays closed for every other caller.  Drop this once
+  # nixpkgs carries gnome-remote-desktop >= 51.1; NixOS links the packaged
+  # rule from /share/polkit-1 automatically.
+  security.polkit.extraConfig = ''
+    polkit.addRule(function(action, subject) {
+      if (action.id === "org.gnome.displaymanager.displayfactory.manage-user-displays" &&
+          subject.user === "gnome-remote-desktop" &&
+          subject.system_unit === "gnome-remote-desktop.service")
+        return polkit.Result.YES;
+    });
+  '';
+
   # Ensure the service only starts after setup succeeds
   systemd.services.gnome-remote-desktop = {
     wantedBy = [ "graphical.target" ];
