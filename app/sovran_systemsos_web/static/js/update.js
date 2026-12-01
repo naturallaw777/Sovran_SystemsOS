@@ -105,7 +105,7 @@ async function openUpdateModal() {
       showExistingUpdate(current);
       return;
     }
-    // Two remote calls can each take up to 15 seconds.
+    // Worst case: commits (15s) + changed-file comparison (8s) + VERSION (15s).
     var data = await apiFetchWithTimeout(
       "/api/updates/check", { cache: "no-store" }, 40000
     );
@@ -405,8 +405,10 @@ function onUpdateDone(result) {
   if ($btnRetryUpdate) $btnRetryUpdate.style.display = "none";
   if ($btnCloseModal) $btnCloseModal.disabled = false;
   if (result === true) {
-    _setUpdateStatus("✓ Update complete");
-    if ($btnReboot) $btnReboot.style.display = "inline-flex";
+    // The update built the system that is already running: nothing was
+    // staged, so there is nothing to restart into.
+    _setUpdateStatus("✓ Update complete — no restart needed");
+    if ($btnReboot) $btnReboot.style.display = "none";
   } else if (result === "reboot_required") {
     _setUpdateStatus("✓ Update complete — restart required");
     if ($btnReboot) $btnReboot.style.display = "inline-flex";

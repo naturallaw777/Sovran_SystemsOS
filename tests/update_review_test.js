@@ -53,4 +53,18 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '../app/sovran_systemsos_we
   await ctx.openUpdateModal();
   assert.equal(calls.length, 1);
   assert.equal(ctx.$btnReboot.style.display, 'inline-flex');
+  // An update that rebuilt the running system is a success with nothing to
+  // restart into — not a failure, and not a restart prompt.
+  ctx.apiFetchWithTimeout = async () => ({running: false, result: 'success', log: '', offset: 0});
+  ctx._updateFinished = false; ctx._updatePollInFlight = false;
+  await ctx.pollUpdateStatus();
+  assert.match(ctx.$modalStatus.textContent, /^✓ Update complete — no restart needed/);
+  assert.equal(ctx.$btnReboot.style.display, 'none');
+  assert.notEqual(ctx.$btnRetryRun.style.display, 'inline-flex');
+  // A genuinely staged update still asks for the restart.
+  ctx.apiFetchWithTimeout = async () => ({running: false, result: 'reboot_required', log: '', offset: 0});
+  ctx._updateFinished = false; ctx._updatePollInFlight = false;
+  await ctx.pollUpdateStatus();
+  assert.match(ctx.$modalStatus.textContent, /restart required/);
+  assert.equal(ctx.$btnReboot.style.display, 'inline-flex');
 })().catch(e => { console.error(e); process.exitCode = 1; });

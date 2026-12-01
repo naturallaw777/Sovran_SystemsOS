@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -216,6 +217,112 @@ class TestUpdatePollingWiring(unittest.TestCase):
                 [node, "--check", str(script)], capture_output=True, text=True
             )
             self.assertEqual(result.returncode, 0, result.stderr)
+
+
+class TestUpdateScriptOutcome(unittest.TestCase):
+    """Run the real update script from sovran-hub.nix against a fake machine.
+
+    The script is lifted out of the Nix module verbatim; only its two Nix
+    interpolations and the absolute paths it touches are redirected into a
+    temporary directory, and nix / nixos-rebuild / flatpak are stubbed.
+    """
+
+    HUB_NIX = _REPO_ROOT / "modules" / "core" / "sovran-hub.nix"
+
+    @staticmethod
+    def _nix_string(source: str, binding: str) -> str:
+        start = source.index(binding)
+        start = source.index("''\n", start) + 3
+        return source[start:source.index("\n  '';", start)]
+
+    def setUp(self):
+        if not shutil.which("bash"):
+            self.skipTest("bash is not available in this test environment")
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.profile = self.root / "profile-system"
+        self.current = self.root / "current-system"
+        self.status = self.root / "sovran-hub-update.status"
+        self.log = self.root / "sovran-hub-update.log"
+        self.old_system = self.root / "store-old-system"
+        self.new_system = self.root / "store-new-system"
+        self.old_system.mkdir()
+        self.new_system.mkdir()
+        self.profile.symlink_to(self.old_system)
+        self.current.symlink_to(self.old_system)
+
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        stubs = {
+            "nix": "exit 0",
+            "flatpak": "exit 0",
+            # A real `nixos-rebuild boot` repoints the system profile at
+            # whatever it built — the same store path when nothing changed.
+            "nixos-rebuild": 'ln -sfn "$FAKE_BUILT_SYSTEM" "$FAKE_PROFILE"; exit "$FAKE_REBUILD_RC"',
+        }
+        for name, body in stubs.items():
+            stub = bin_dir / name
+            stub.write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8")
+            stub.chmod(0o755)
+
+        source = self.HUB_NIX.read_text(encoding="utf-8")
+        script = self._nix_string(source, "update-script = pkgs.writeShellScript")
+        prelude = self._nix_string(source, "nix-self-heal-prelude =")
+        script = script.replace("${nix-self-heal-prelude}", prelude)
+        script = re.sub(r"\$\{lib\.makeBinPath \[[^\]]*\]\}", str(bin_dir), script)
+        self.assertNotIn("${", script, "unhandled Nix interpolation in the update script")
+        for path, replacement in {
+            "/var/log/sovran-hub-update": str(self.root / "sovran-hub-update"),
+            "/nix/var/nix/profiles/system": str(self.profile),
+            "/run/current-system": str(self.current),
+        }.items():
+            self.assertIn(path, script)
+            script = script.replace(path, replacement)
+        self.script = self.root / "sovran-hub-update.sh"
+        self.script.write_text(script, encoding="utf-8")
+
+    def _run(self, built: Path, rebuild_rc: int = 0) -> subprocess.CompletedProcess:
+        env = dict(
+            os.environ,
+            FAKE_BUILT_SYSTEM=str(built),
+            FAKE_PROFILE=str(self.profile),
+            FAKE_REBUILD_RC=str(rebuild_rc),
+        )
+        return subprocess.run(
+            ["bash", str(self.script)], env=env, capture_output=True, text=True, timeout=60
+        )
+
+    def test_update_that_stages_a_new_system_requires_a_reboot(self):
+        result = self._run(built=self.new_system)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.status.read_text().strip(), "REBOOT_REQUIRED")
+        self.assertIn("Reboot required", self.log.read_text())
+        self.assertTrue(reboot_is_pending(str(self.profile), str(self.current)))
+        self.assertEqual(
+            effective_update_status("REBOOT_REQUIRED", str(self.profile), str(self.current)),
+            "REBOOT_REQUIRED",
+        )
+
+    def test_update_that_rebuilds_the_running_system_needs_no_reboot(self):
+        # Upstream changed, but nothing this machine is built from did.  The
+        # old script wrote REBOOT_REQUIRED, the Hub reconciled that to IDLE
+        # (nothing is staged), and the dialog reported "Update failed".
+        result = self._run(built=self.old_system)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.status.read_text().strip(), "SUCCESS")
+        log = self.log.read_text()
+        self.assertIn("no restart needed", log)
+        self.assertNotIn("Reboot required", log)
+        self.assertEqual(
+            effective_update_status("SUCCESS", str(self.profile), str(self.current)),
+            "SUCCESS",
+        )
+
+    def test_failed_rebuild_is_reported_as_failed(self):
+        result = self._run(built=self.old_system, rebuild_rc=1)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.status.read_text().strip(), "FAILED")
 
 
 if __name__ == "__main__":

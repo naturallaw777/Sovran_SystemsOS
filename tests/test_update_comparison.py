@@ -22,13 +22,16 @@ def comparison_namespace():
 
 
 class TestComparison(unittest.TestCase):
-    def compare(self, locked="abc", head="abc", installed="1.0.0", latest=(1, 0, 0), branch="stable"):
+    def compare(self, locked="abc", head="abc", installed="1.0.0", latest=(1, 0, 0), branch="stable",
+                affects=True):
         ns = comparison_namespace()
         calls = []
+        self.scope_calls = []
         ns.update(_get_locked_info=lambda: (locked, branch),
                   _get_sovran_version=lambda fallback: installed,
                   _get_remote_rev=lambda ref: calls.append(ref) or head,
-                  _get_remote_version=lambda ref: calls.append(ref) or latest)
+                  _get_remote_version=lambda ref: calls.append(ref) or latest,
+                  _revision_change_affects_system=lambda old, new: self.scope_calls.append((old, new)) or affects)
         result = ns["get_update_comparison"]()
         self.assertEqual(calls, [branch, branch])
         return result
@@ -40,6 +43,28 @@ class TestComparison(unittest.TestCase):
 
     def test_unchanged_version_but_new_revision(self):
         self.assertTrue(self.compare(head="new")["available"])
+
+    def test_new_revision_that_only_touched_docs_is_not_an_update(self):
+        # e.g. a README edit pushed to the tracked branch: the commit hash
+        # moved, but a rebuild would reproduce the running system exactly.
+        result = self.compare(head="new", affects=False)
+        self.assertFalse(result["available"])
+        self.assertEqual(self.scope_calls, [("abc", "new")])
+
+    def test_new_revision_is_offered_when_its_scope_is_unknown(self):
+        # Fail open: if the changed files cannot be established (offline,
+        # API error, rewritten history) keep offering the update.
+        self.assertTrue(self.compare(head="new", affects=None)["available"])
+
+    def test_docs_only_revision_does_not_hide_a_newer_release(self):
+        self.assertTrue(self.compare(head="new", affects=False, latest=(1, 1, 0))["available"])
+
+    def test_docs_only_revision_keeps_unknown_versions_unknown(self):
+        self.assertIsNone(self.compare(head="new", affects=False, latest=None)["available"])
+
+    def test_scope_is_not_fetched_when_revisions_match(self):
+        self.compare()
+        self.assertEqual(self.scope_calls, [])
 
     def test_failed_or_rolled_back_generation(self):
         self.assertTrue(self.compare(latest=(1, 1, 0))["available"])

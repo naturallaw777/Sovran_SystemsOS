@@ -23,6 +23,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 
 from fastapi import FastAPI, HTTPException
@@ -62,6 +63,7 @@ from .security_helpers import (
     LOGIN_LOCKOUT_SECONDS,
 )
 from .update_state import effective_update_status
+from .update_scope import change_affects_system
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +72,7 @@ logger = logging.getLogger(__name__)
 FLAKE_LOCK_PATH = "/etc/nixos/flake.lock"
 FLAKE_INPUT_NAME = "Sovran_Systems"
 GITEA_API_BASE = "https://git.sovransystems.com/api/v1/repos/Sovran_Systems/Sovran_SystemsOS/commits"
+GITEA_TREES_API_BASE = "https://git.sovransystems.com/api/v1/repos/Sovran_Systems/Sovran_SystemsOS/git/trees"
 
 UPDATE_LOG        = "/var/log/sovran-hub-update.log"
 UPDATE_STATUS     = "/var/log/sovran-hub-update.status"
@@ -961,6 +964,73 @@ def _get_remote_rev(branch=None):
     return None
 
 
+_REVISION_RE = re.compile(r"[0-9a-f]{40,64}")
+
+# Kept short so the whole update check stays inside the Hub UI's 40-second
+# request budget: commits (15s) + both trees fetched together (8s) + VERSION (15s).
+_REMOTE_TREE_TIMEOUT = 8
+
+# A revision's tree never changes, so a definite answer for a pair of
+# revisions is final.  Unknown answers are never cached — the next check retries.
+_revision_scope_cache: dict[tuple[str, str], bool] = {}
+_REVISION_SCOPE_CACHE_MAX = 32
+
+
+def _get_remote_tree(rev):
+    """Return ``{name: (type, sha)}`` for the top level of ``rev``, or None.
+
+    Anything short of a complete, well-formed listing is None: the caller
+    treats an unknown tree as "offer the update".
+    """
+    try:
+        if not isinstance(rev, str) or not _REVISION_RE.fullmatch(rev):
+            return None
+        req = urllib.request.Request(GITEA_TREES_API_BASE + "/" + rev, method="GET")
+        req.add_header("Accept", "application/json")
+        with urllib.request.urlopen(req, timeout=_REMOTE_TREE_TIMEOUT) as resp:
+            data = json.loads(resp.read().decode())
+        entries = data.get("tree")
+        if data.get("truncated") or not isinstance(entries, list) or not entries:
+            return None
+        total = data.get("total_count")
+        if isinstance(total, int) and total != len(entries):
+            return None  # paginated — this is not the whole top level
+        tree = {}
+        for entry in entries:
+            name, kind, sha = entry.get("path"), entry.get("type"), entry.get("sha")
+            if not name or not kind or not sha:
+                return None
+            tree[name] = (kind, sha)
+        return tree
+    except Exception:
+        pass
+    return None
+
+
+def _revision_change_affects_system(locked_rev, remote_rev):
+    """Whether ``locked_rev`` → ``remote_rev`` changes what the system is built from.
+
+    True / False when both trees could be compared, None when they could not.
+    See update_scope.py for the policy; documentation-only commits are the
+    case this exists for.
+    """
+    key = (locked_rev, remote_rev)
+    cached = _revision_scope_cache.get(key)
+    if cached is not None:
+        return cached
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            old_tree, new_tree = pool.map(_get_remote_tree, key)
+        affects = change_affects_system(old_tree, new_tree)
+    except Exception:
+        return None
+    if affects is not None:
+        if len(_revision_scope_cache) >= _REVISION_SCOPE_CACHE_MAX:
+            _revision_scope_cache.clear()
+        _revision_scope_cache[key] = affects
+    return affects
+
+
 def _parse_version(text):
     """Return a (major, minor, patch) tuple from a VERSION string, or None."""
     try:
@@ -994,13 +1064,21 @@ def get_update_comparison() -> dict:
 
     A revision change may be an update even when VERSION did not change.
     Keep that signal separate from the human-readable release versions.
+
+    A revision change is NOT an update when it only touched files the system
+    is not built from (README, docs, tests): rebuilding would reproduce the
+    running system exactly.  Only a positive "nothing relevant changed" hides
+    the update; if that cannot be established the update is offered.
     """
     locked_rev, branch = _get_locked_info()
     installed = _get_sovran_version(fallback=False)
     remote_rev = _get_remote_rev(branch)
     remote_ver = _get_remote_version(branch)
     running_ver = _parse_version(installed)
-    if locked_rev and remote_rev and locked_rev != remote_rev:
+    revision_changed = bool(locked_rev and remote_rev and locked_rev != remote_rev)
+    if revision_changed and _revision_change_affects_system(locked_rev, remote_rev) is False:
+        revision_changed = False
+    if revision_changed:
         available = True
     elif running_ver and remote_ver and remote_ver > running_ver:
         available = True

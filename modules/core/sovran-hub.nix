@@ -288,7 +288,21 @@ let
       echo ""
     fi
 
-    if [ "$RC" -eq 0 ]; then
+    # An update can legitimately build the system that is already running —
+    # e.g. upstream only changed the installer or the release tooling.  Then
+    # nothing was staged and there is nothing to reboot into.  Reporting
+    # REBOOT_REQUIRED here would be reconciled away by the Hub (it trusts the
+    # NixOS profile, not this file) and surface as a failed update.
+    STAGED_SYSTEM="$(readlink -f /nix/var/nix/profiles/system 2>/dev/null || true)"
+    RUNNING_SYSTEM="$(readlink -f /run/current-system 2>/dev/null || true)"
+
+    if [ "$RC" -eq 0 ] && [ -n "$STAGED_SYSTEM" ] && [ "$STAGED_SYSTEM" = "$RUNNING_SYSTEM" ]; then
+      echo "══════════════════════════════════════════════════"
+      echo "  ✓ Update complete — this system was already current"
+      echo "  Nothing changed, no restart needed"
+      echo "══════════════════════════════════════════════════"
+      echo "SUCCESS" > "$STATUS"
+    elif [ "$RC" -eq 0 ]; then
       echo "══════════════════════════════════════════════════"
       echo "  ✓ Update staged successfully"
       echo "  Reboot required to activate the new system"
