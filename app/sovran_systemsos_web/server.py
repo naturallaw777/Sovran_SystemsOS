@@ -76,7 +76,6 @@ GITEA_TREES_API_BASE = "https://git.sovransystems.com/api/v1/repos/Sovran_System
 
 UPDATE_LOG        = "/var/log/sovran-hub-update.log"
 UPDATE_STATUS     = "/var/log/sovran-hub-update.status"
-UPDATE_GENERATION = "/var/log/sovran-hub-update.generation"
 UPDATE_UNIT       = "sovran-hub-update.service"
 
 REBUILD_LOG    = "/var/log/sovran-hub-rebuild.log"
@@ -952,7 +951,7 @@ def _get_remote_rev(branch=None):
     try:
         url = GITEA_API_BASE + "?limit=1"
         if branch:
-            url += f"&sha={branch}"
+            url += "&sha=" + urllib.parse.quote(branch)
         req = urllib.request.Request(url, method="GET")
         req.add_header("Accept", "application/json")
         with urllib.request.urlopen(req, timeout=15) as resp:
@@ -1080,9 +1079,9 @@ def get_update_comparison() -> dict:
         revision_changed = False
     if revision_changed:
         available = True
-    elif running_ver and remote_ver and remote_ver > running_ver:
-        available = True
     elif running_ver and remote_ver:
+        # Same revision (or one that changed nothing relevant) but an older
+        # running version: a failed or rolled-back generation.
         available = remote_ver > running_ver
     else:
         available = None
@@ -1815,6 +1814,23 @@ def _nwc_lnurl_bech32(alias: str, domain: str) -> str:
     return _bech32_encode("lnurl", url.encode("utf-8"))
 
 
+# ── Long-running job state ───────────────────────────────────────
+
+# The update, rebuild and backup jobs are Type=oneshot units without
+# RemainAfterExit.  systemd reports such a unit as "activating" for as long as
+# its script runs and never as "active" (systemd.service(5)), so a check for
+# "active" alone can never see a job that is in progress.
+_UNIT_RUNNING_STATES = ("active", "activating")
+
+
+def _unit_is_running(unit: str) -> bool:
+    """Return whether a detached Hub job (update, rebuild) is still executing."""
+    try:
+        return sysctl.is_active(unit, "system") in _UNIT_RUNNING_STATES
+    except Exception:
+        return False
+
+
 # ── Update helpers (file-based, no systemctl) ────────────────────
 
 def _write_update_status(status: str):
@@ -1836,7 +1852,7 @@ def _read_update_status() -> str:
     correct when the system was updated from a terminal or support session
     (which never writes Hub markers), and lets an old marker that predates
     the reconciliation feature self-heal instead of demanding reboots
-    forever.  The stale marker file is removed once cleared.
+    forever.
     """
     try:
         with open(UPDATE_STATUS, "r") as f:
@@ -1847,10 +1863,6 @@ def _read_update_status() -> str:
     effective = effective_update_status(status)
     if effective != status:
         _write_update_status(effective)
-        try:
-            os.remove(UPDATE_GENERATION)
-        except OSError:
-            pass
         return effective
 
     return status
@@ -4123,12 +4135,12 @@ async def api_reboot():
             status_code=409,
             detail="Cannot restart while a manual backup is running. Wait for the backup to finish and eject your USB drive first.",
         )
-    if await loop.run_in_executor(None, lambda: sysctl.is_active(UPDATE_UNIT, "system")) == "active":
+    if await loop.run_in_executor(None, _unit_is_running, UPDATE_UNIT):
         raise HTTPException(
             status_code=409,
             detail="Cannot restart while a system update is in progress.",
         )
-    if await loop.run_in_executor(None, lambda: sysctl.is_active(REBUILD_UNIT, "system")) == "active":
+    if await loop.run_in_executor(None, _unit_is_running, REBUILD_UNIT):
         raise HTTPException(
             status_code=409,
             detail="Cannot restart while a system rebuild is in progress.",
@@ -4157,10 +4169,7 @@ async def api_updates_run():
     if status == "REBOOT_REQUIRED":
         return {"ok": True, "status": "reboot_required"}
     if status == "RUNNING":
-        unit_active = await loop.run_in_executor(
-            None, lambda: sysctl.is_active(UPDATE_UNIT, "system")
-        )
-        if unit_active == "active":
+        if await loop.run_in_executor(None, _unit_is_running, UPDATE_UNIT):
             return {"ok": True, "status": "already_running"}
         # Stale RUNNING — clear it and fall through to the normal flow.
         _write_update_status("IDLE")
@@ -4170,10 +4179,11 @@ async def api_updates_run():
         except OSError:
             pass
 
-    # Re-read status: a prior failed update leaves flake.lock advanced even
-    # though no generation was staged, so the rev-based check below can say
-    # "no updates" even though the system is still old.  A failed update must
-    # always be re-runnable to recover.
+    # Re-read status: a failed update must always be re-runnable.  The update
+    # script puts flake.lock back when it fails, but an update that was killed
+    # outright (power loss) — or one that failed under an older script — can
+    # leave flake.lock advanced with nothing staged, and then the rev-based
+    # check below says "no updates" while the system is still old.
     persisted_status = await loop.run_in_executor(None, _read_update_status)
     last_failed = persisted_status == "FAILED"
 
@@ -6307,7 +6317,7 @@ def _recover_stale_status(status_file: str, log_file: str, unit_name: str) -> bo
             ["systemctl", "is-active", unit_name],
             capture_output=True, text=True, timeout=10,
         )
-        if result.stdout.strip() == "active":
+        if result.stdout.strip() in _UNIT_RUNNING_STATES:
             return False  # Still genuinely running — nothing to recover
     except Exception:
         return False  # Can't determine state — don't touch anything

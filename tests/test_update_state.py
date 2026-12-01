@@ -251,11 +251,17 @@ class TestUpdateScriptOutcome(unittest.TestCase):
         self.new_system.mkdir()
         self.profile.symlink_to(self.old_system)
         self.current.symlink_to(self.old_system)
+        self.lock = self.root / "etc-nixos-flake.lock"
+        self.lock_backup = self.root / "run-flake.lock.backup"
+        self.legacy_marker = self.root / "sovran-hub-update.generation"
+        self.lock.write_text(self.OLD_LOCK, encoding="utf-8")
 
         bin_dir = self.root / "bin"
         bin_dir.mkdir()
         stubs = {
-            "nix": "exit 0",
+            # A real `nix flake update` rewrites flake.lock before anything is
+            # built — also when it then fails part-way through.
+            "nix": 'printf %s "$FAKE_NEW_LOCK" > "$FAKE_LOCK"; exit "$FAKE_FLAKE_UPDATE_RC"',
             "flatpak": "exit 0",
             # A real `nixos-rebuild boot` repoints the system profile at
             # whatever it built — the same store path when nothing changed.
@@ -276,18 +282,27 @@ class TestUpdateScriptOutcome(unittest.TestCase):
             "/var/log/sovran-hub-update": str(self.root / "sovran-hub-update"),
             "/nix/var/nix/profiles/system": str(self.profile),
             "/run/current-system": str(self.current),
+            "/etc/nixos/flake.lock": str(self.lock),
+            "/run/sovran-hub-update.flake.lock": str(self.lock_backup),
         }.items():
             self.assertIn(path, script)
             script = script.replace(path, replacement)
         self.script = self.root / "sovran-hub-update.sh"
         self.script.write_text(script, encoding="utf-8")
 
-    def _run(self, built: Path, rebuild_rc: int = 0) -> subprocess.CompletedProcess:
+    OLD_LOCK = '{"nodes": {"Sovran_Systems": {"locked": {"rev": "old-release"}}}}\n'
+    NEW_LOCK = '{"nodes": {"Sovran_Systems": {"locked": {"rev": "new-release"}}}}\n'
+
+    def _run(self, built: Path, rebuild_rc: int = 0,
+             flake_update_rc: int = 0) -> subprocess.CompletedProcess:
         env = dict(
             os.environ,
             FAKE_BUILT_SYSTEM=str(built),
             FAKE_PROFILE=str(self.profile),
             FAKE_REBUILD_RC=str(rebuild_rc),
+            FAKE_LOCK=str(self.lock),
+            FAKE_NEW_LOCK=self.NEW_LOCK,
+            FAKE_FLAKE_UPDATE_RC=str(flake_update_rc),
         )
         return subprocess.run(
             ["bash", str(self.script)], env=env, capture_output=True, text=True, timeout=60
@@ -323,6 +338,67 @@ class TestUpdateScriptOutcome(unittest.TestCase):
         result = self._run(built=self.old_system, rebuild_rc=1)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(self.status.read_text().strip(), "FAILED")
+
+    def _no_leftovers(self):
+        self.assertFalse(self.lock_backup.exists(), "flake.lock backup left behind")
+        self.assertEqual(
+            sorted(p.name for p in self.root.glob("etc-nixos-flake.lock*")),
+            [self.lock.name],
+        )
+
+    def test_failed_rebuild_puts_flake_lock_back(self):
+        # `nix flake update` already moved flake.lock to the new release when
+        # the build fails.  Left like that, the next Hub rebuild (enabling a
+        # feature) builds the release that just failed, and the update check
+        # sees "locked == latest" for a machine that never changed.
+        result = self._run(built=self.old_system, rebuild_rc=1)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.lock.read_text(), self.OLD_LOCK)
+        self.assertIn("flake.lock restored", self.log.read_text())
+        self._no_leftovers()
+
+    def test_failed_flake_update_puts_flake_lock_back(self):
+        result = self._run(built=self.old_system, flake_update_rc=1)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.status.read_text().strip(), "FAILED")
+        self.assertEqual(self.lock.read_text(), self.OLD_LOCK)
+        self._no_leftovers()
+
+    def test_successful_update_keeps_the_new_flake_lock(self):
+        for built in (self.new_system, self.old_system):
+            with self.subTest(staged=built.name):
+                self.lock.write_text(self.OLD_LOCK, encoding="utf-8")
+                result = self._run(built=built)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.lock.read_text(), self.NEW_LOCK)
+                self.assertNotIn("flake.lock restored", self.log.read_text())
+                self._no_leftovers()
+
+    def test_stale_backup_from_an_interrupted_run_is_never_restored(self):
+        # A backup left by a run that was killed belongs to that run.  Only a
+        # backup taken by THIS run may be put back.
+        self.lock_backup.write_text("stale backup from an earlier run\n", encoding="utf-8")
+        result = self._run(built=self.old_system, rebuild_rc=1)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.lock.read_text(), self.OLD_LOCK)
+        self._no_leftovers()
+
+    def test_failure_without_a_flake_lock_does_not_invent_one(self):
+        self.lock.unlink()
+        result = self._run(built=self.old_system, flake_update_rc=1)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.status.read_text().strip(), "FAILED")
+        # The stub wrote a lock, as a real `nix flake update` would; there was
+        # no earlier one to go back to, so it is left alone.
+        self.assertEqual(self.lock.read_text(), self.NEW_LOCK)
+        self._no_leftovers()
+
+    def test_legacy_generation_marker_is_removed(self):
+        self.legacy_marker.write_text("/nix/store/old\n", encoding="utf-8")
+        # A successful, staged update is exactly when older updaters wrote it.
+        result = self._run(built=self.new_system)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(self.legacy_marker.exists())
 
 
 if __name__ == "__main__":

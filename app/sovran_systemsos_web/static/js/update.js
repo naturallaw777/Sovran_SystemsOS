@@ -443,6 +443,17 @@ function _setRebootStatus(msg) {
   if ($rebootSubmessage) $rebootSubmessage.textContent = msg;
 }
 
+// Show the server's reason on the "Restart could not be started" card, or
+// put the card's own wording back when there is none.
+var _rebootErrorDefaultText = null;
+
+function _setRebootErrorReason(reason) {
+  var msg = $rebootErrorCard ? $rebootErrorCard.querySelector(".reboot-message") : null;
+  if (!msg) return;
+  if (_rebootErrorDefaultText === null) _rebootErrorDefaultText = msg.textContent;
+  msg.textContent = reason || _rebootErrorDefaultText;
+}
+
 function doReboot() {
   if ($modal) $modal.classList.remove("open");
   if ($rebuildModal) $rebuildModal.classList.remove("open");
@@ -451,6 +462,7 @@ function doReboot() {
   // Reset overlay to main card
   if ($rebootMainCard) $rebootMainCard.style.display = "";
   if ($rebootErrorCard) $rebootErrorCard.style.display = "none";
+  _setRebootErrorReason("");
   _setRebootStatus("Sending restart request\u2026");
   if ($rebootOverlay) $rebootOverlay.classList.add("visible");
   _rebootStartTime = Date.now();
@@ -465,7 +477,11 @@ function doReboot() {
         _rebootFailed = true;
         if ($rebootMainCard) $rebootMainCard.style.display = "none";
         if ($rebootErrorCard) $rebootErrorCard.style.display = "";
-        // Leave overlay visible so the error card is shown
+        // Leave overlay visible so the error card is shown.  The server says
+        // why it refused (an update, rebuild or backup is still running).
+        res.json().then(function(body) {
+          _setRebootErrorReason(body && typeof body.detail === "string" ? body.detail : "");
+        }).catch(function() {});
       }
       // HTTP 2xx: request accepted, proceed with polling
     })

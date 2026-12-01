@@ -9,9 +9,14 @@ function element() {
 }
 const names = ['$modal', '$modalSpinner', '$modalStatus', '$modalLog', '$btnReboot', '$btnSave',
  '$btnRetryUpdate', '$btnRetryRun', '$btnCloseModal', '$btnCheckAgain', '$updateCloseBtn',
- '$updPill', '$updLastChecked', '$btnStartUpdate', '$updInstalled', '$updLatest', '$updChannel'];
-const ctx = { console, window: {}, document: { createTextNode: x => x },
+ '$updPill', '$updLastChecked', '$btnStartUpdate', '$updInstalled', '$updLatest', '$updChannel',
+ '$rebuildModal', '$rebootMainCard', '$rebootOverlay', '$rebootSubmessage'];
+const REBOOT_ERROR_DEFAULT = 'The computer did not begin restarting. Please try again.';
+const rebootErrorMessage = Object.assign(element(), { textContent: REBOOT_ERROR_DEFAULT });
+const ctx = { console, window: {}, document: { createTextNode: x => x }, AbortController, Date,
   STATUS_POLL_FETCH_TIMEOUT: 15000, UPDATE_POLL_INTERVAL: 2000,
+  REBOOT_REQUEST_TIMEOUT: 1, REBOOT_INITIAL_DELAY: 1, stopRebuildPoll() {}, waitForServerReboot() {},
+  $rebootErrorCard: Object.assign(element(), { querySelector: s => s === '.reboot-message' ? rebootErrorMessage : null }),
   setInterval() {}, clearInterval() {}, setTimeout() {}, clearTimeout() {},
   _updateLog: '', _updateLogOffset: 0, _updateVisibleLogChars: 0, _updatePollTimer: null,
   _updatePollInFlight: false, _updateFinished: false, _updateStatusUnavailable: false,
@@ -67,4 +72,22 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '../app/sovran_systemsos_we
   await ctx.pollUpdateStatus();
   assert.match(ctx.$modalStatus.textContent, /restart required/);
   assert.equal(ctx.$btnReboot.style.display, 'inline-flex');
+  // A restart the server refuses (an update is still running) says why,
+  // instead of only "please try again".
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  ctx.fetch = async () => ({ok: false, json: async () => ({detail: 'Cannot restart while a system update is in progress.'})});
+  ctx.doReboot(); await settle(); await settle();
+  assert.equal(ctx.$rebootErrorCard.style.display, '');
+  assert.equal(rebootErrorMessage.textContent, 'Cannot restart while a system update is in progress.');
+  // An error without a reason keeps the card's own wording...
+  ctx.fetch = async () => ({ok: false, json: async () => { throw Error('not json'); }});
+  ctx.doReboot(); await settle(); await settle();
+  assert.equal(rebootErrorMessage.textContent, REBOOT_ERROR_DEFAULT);
+  // ...and an accepted restart never shows the previous refusal.
+  ctx.fetch = async () => ({ok: false, json: async () => ({detail: 'Cannot restart while a system rebuild is in progress.'})});
+  ctx.doReboot(); await settle(); await settle();
+  ctx.fetch = async () => ({ok: true});
+  ctx.doReboot(); await settle(); await settle();
+  assert.equal(ctx.$rebootErrorCard.style.display, 'none');
+  assert.equal(rebootErrorMessage.textContent, REBOOT_ERROR_DEFAULT);
 })().catch(e => { console.error(e); process.exitCode = 1; });

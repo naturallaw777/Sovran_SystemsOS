@@ -230,10 +230,12 @@ let
 
     LOG="/var/log/sovran-hub-update.log"
     STATUS="/var/log/sovran-hub-update.status"
-    GENERATION="/var/log/sovran-hub-update.generation"
+    FLAKE_LOCK="/etc/nixos/flake.lock"
+    FLAKE_LOCK_BACKUP="/run/sovran-hub-update.flake.lock"
 
     echo "RUNNING" > "$STATUS"
-    rm -f "$GENERATION"
+    # Marker written by older updaters; nothing reads it any more.
+    rm -f /var/log/sovran-hub-update.generation
     : > "$LOG"
     exec > >(tee -a "$LOG") 2>&1
 
@@ -245,6 +247,18 @@ let
     RC=0
 
     ${nix-self-heal-prelude}
+
+    # flake.lock records which release this machine is built from.  Step 1
+    # moves it to the newest release before anything is built, so keep the
+    # current one: if the update fails it is put back (see the end of this
+    # script).  Otherwise the next Hub rebuild — enabling a feature, changing
+    # a domain — would build the release that just failed, and the Hub would
+    # report "up to date" for a system that never changed.
+    rm -f "$FLAKE_LOCK_BACKUP"
+    if [ -f "$FLAKE_LOCK" ] && ! cp -p "$FLAKE_LOCK" "$FLAKE_LOCK_BACKUP"; then
+      echo "[WARNING] could not save flake.lock; it will not be restored if the update fails"
+      rm -f "$FLAKE_LOCK_BACKUP"
+    fi
 
     echo "── Step 1/3: nix flake update ────────────────────"
     if ! run_step "nix flake update" nix flake update --flake /etc/nixos --print-build-logs \
@@ -261,19 +275,11 @@ let
       echo "── Step 2/3: nixos-rebuild boot (stage next reboot) ──"
       # Stream output straight into $LOG (see rebuild-script) so the Hub UI
       # shows live progress instead of an empty log during long builds.
-      if run_step "nixos-rebuild boot" nixos-rebuild boot --flake /etc/nixos --print-build-logs \
+      if ! run_step "nixos-rebuild boot" nixos-rebuild boot --flake /etc/nixos --print-build-logs \
           --option connect-timeout 10 \
           --option stalled-download-timeout 90 \
           --option download-attempts 7 \
           --option fallback true; then
-        if ! readlink -f /nix/var/nix/profiles/system > "$GENERATION"; then
-          # The marker is informational only.  The Hub derives pending-reboot
-          # state from the NixOS system profile itself, so failing to record
-          # the marker must not fail an otherwise successful update.
-          echo "[WARNING] update succeeded but its staged generation could not be recorded"
-          rm -f "$GENERATION"
-        fi
-      else
         echo "[ERROR] nixos-rebuild boot failed"
         RC=1
       fi
@@ -309,11 +315,23 @@ let
       echo "══════════════════════════════════════════════════"
       echo "REBOOT_REQUIRED" > "$STATUS"
     else
+      # The update did not complete: point flake.lock back at the release
+      # this machine is actually running.  Written next to the original and
+      # renamed over it so a crash cannot leave a half-written lock file.
+      if [ -f "$FLAKE_LOCK_BACKUP" ]; then
+        if cp -p "$FLAKE_LOCK_BACKUP" "$FLAKE_LOCK.restore" && mv -f "$FLAKE_LOCK.restore" "$FLAKE_LOCK"; then
+          echo "  flake.lock restored — this system is unchanged"
+        else
+          echo "[WARNING] could not restore flake.lock; run the update again before rebuilding"
+          rm -f "$FLAKE_LOCK.restore"
+        fi
+      fi
       echo "══════════════════════════════════════════════════"
       echo "  ✗ Update failed — see errors above"
       echo "══════════════════════════════════════════════════"
       echo "FAILED" > "$STATUS"
     fi
+    rm -f "$FLAKE_LOCK_BACKUP"
 
     exit "$RC"
   '';
