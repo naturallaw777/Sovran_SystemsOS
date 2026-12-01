@@ -57,12 +57,12 @@ auditable NixOS foundation controlled from one place.
   [Electrs](https://github.com/romanz/electrs), [Tor](https://www.torproject.org),
   [LND](https://github.com/lightningnetwork/lnd),
   [Ride The Lightning](https://github.com/Ride-The-Lightning/RTL), built-in
-  **Lightning Wallet Connections (NWC)** managed in the Sovran Hub,
-  [BTCPay Server](https://btcpayserver.org), optional
-  [Mempool](https://github.com/mempool/mempool) explorer, and Sparrow Wallet,
-  Bisq, and Bisq 2 with automatic wallet-to-node connections. **[Zeus](https://zeusln.com/)**
-  is the recommended mobile app for connecting to your node; the Hub provides
-  a QR setup flow for it.
+  Lightning Wallet Connections (NWC) managed in The Hub,
+  [BTCPay Server](https://btcpayserver.org), Sparrow Wallet,
+  Bisq, and Bisq 2. Automatic wallet-to-node connections to [Zeus](https://zeusln.com/)
+  for the recommended mobile app for connecting to your node; The Hub provides
+  a QR setup flow for it and optional
+  [Mempool](https://github.com/mempool/mempool) explorer.
 - **Private communications** — [Matrix Synapse](https://github.com/element-hq/synapse)
   and [Element](https://element.io), optional audio/video calling via
   [LiveKit](https://livekit.io), and an optional
@@ -77,8 +77,7 @@ auditable NixOS foundation controlled from one place.
   plus [Mullvad VPN](https://mullvad.net) on the Desktop mode.
 
 > Sovran_SystemsOS provides tools for self-custody and peer-to-peer Bitcoin use.
-> You remain responsible for protecting your keys, verifying backups, and
-> following applicable laws.
+> You remain responsible for protecting your keys and verifying backups.
 
 ---
 
