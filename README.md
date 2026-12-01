@@ -59,9 +59,7 @@ auditable NixOS foundation controlled from one place.
   [Ride The Lightning](https://github.com/Ride-The-Lightning/RTL), built-in
   Lightning Wallet Connections (NWC) managed in The Hub,
   [BTCPay Server](https://btcpayserver.org), Sparrow Wallet,
-  Bisq, and Bisq 2. Automatic wallet-to-node connections to [Zeus](https://zeusln.com/)
-  for the recommended mobile app for connecting to your node; The Hub provides
-  a QR setup flow for it and optional
+  Bisq, and Bisq 2. QR setup for wallet-to-node connections to [Zeus](https://zeusln.com/) and optional
   [Mempool](https://github.com/mempool/mempool) explorer.
 - **Private communications** — [Matrix Synapse](https://github.com/element-hq/synapse)
   and [Element](https://element.io), optional audio/video calling via
