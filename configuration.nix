@@ -22,6 +22,18 @@
 
   fileSystems."/boot/efi".options = [ "umask=0077" "defaults" ];
 
+  # ── Removable media ─────────────────────────────────────────
+  # /run/media lives on tmpfs, so its mode is decided fresh on every boot — and
+  # it decides whether the desktop user can reach anything mounted beneath it.
+  # udisks creates it 0755 on the first mount (g_mkdir("/run/media", 0755)) and
+  # systemd creates it 0755 for the Second_Drive entry above. Nothing pinned the
+  # mode, so whichever process created it first owned the decision for the whole
+  # session. If that was anything with a private umask, every external drive
+  # became unreadable in Files ("You do not have the permissions necessary to
+  # view the contents of <label>") while `mount` showed a perfectly correct
+  # uid=1000 mount underneath. Pin it so ordering cannot matter on any role.
+  systemd.tmpfiles.rules = [ "d /run/media 0755 root root -" ];
+
   # ── Nix Settings ────────────────────────────────────────────
   nix.settings = {
     experimental-features = [ "nix-command" "flakes" ];
